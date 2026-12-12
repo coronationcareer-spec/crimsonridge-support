@@ -1,0 +1,82 @@
+name: Issue triage automation
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  auto-label:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Label and acknowledge new issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const text = `${issue.title} ${issue.body || ''}`.toLowerCase();
+            const rules = [
+              { label: 'area: checkout', words: ['checkout', 'payment', 'card', 'refund'] },
+              { label: 'area: shipping', words: ['shipping', 'delivery', 'tracking', 'ups', 'usps'] },
+              { label: 'area: account', words: ['login', 'password', 'account', 'sign in'] },
+            ];
+            const labels = rules
+              .filter((rule) => rule.words.some((word) => text.includes(word)))
+              .map((rule) => rule.label);
+            if (labels.length === 0) {
+              labels.push('needs-triage');
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              labels,
+            });
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: `Thanks for the report. Auto-triage applied: ${labels.join(', ')}. A support engineer will reply within 1 business day (Central Time).`,
+            });
+            core.info(`Issue #${issue.number} labelled: ${labels.join(', ')}`);
+
+  priority-command:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/priority')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Apply /priority command
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const comment = context.payload.comment;
+            const allowed = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+            if (!allowed.includes(comment.author_association)) {
+              core.notice(`Ignored /priority from ${comment.user.login} (${comment.author_association})`);
+              return;
+            }
+            const level = (comment.body.trim().split(/\s+/)[1] || '').toLowerCase();
+            if (!['high', 'normal', 'low'].includes(level)) {
+              core.setFailed(`Unknown priority "${level}". Use: /priority high, /priority normal or /priority low`);
+              return;
+            }
+            const repo = { owner: context.repo.owner, repo: context.repo.repo };
+            const issueNumber = context.payload.issue.number;
+            const existing = context.payload.issue.labels
+              .map((label) => label.name)
+              .filter((name) => name.startsWith('priority: '));
+            for (const name of existing) {
+              await github.rest.issues.removeLabel({ ...repo, issue_number: issueNumber, name });
+            }
+            await github.rest.issues.addLabels({ ...repo, issue_number: issueNumber, labels: [`priority: ${level}`] });
+            await github.rest.reactions.createForIssueComment({ ...repo, comment_id: comment.id, content: '+1' });
+            core.info(`Issue #${issueNumber}: priority set to ${level} by ${comment.user.login}`);

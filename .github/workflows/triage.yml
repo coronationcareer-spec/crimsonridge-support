@@ -27,7 +27,7 @@ jobs:
               { label: 'area: account', words: ['login', 'password', 'account', 'sign in'] },
             ];
             const labels = rules
-              .filter((rule) => rule.words.some((word) => text.includes(word)))
+              .filter((rule) => rule.words.some((word) => new RegExp('\\b${word}\\b').test(text)))
               .map((rule) => rule.label);
             if (labels.length === 0) {
               labels.push('needs-triage');
